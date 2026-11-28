@@ -21,10 +21,7 @@
 use balance_core::link::{self, LinkStats, PACKET_UUID, Packet, SERVICE_UUID, Watchdog};
 use core::fmt::Write as _;
 use embassy_executor::Spawner;
-use embassy_futures::{
-    join::join,
-    select::{Either, select},
-};
+use embassy_futures::select::{Either, select};
 use embassy_time::{Duration, Instant, Timer};
 use esp_hal::peripherals::BT;
 use esp_println::println;
@@ -102,9 +99,10 @@ fn now_us() -> u64 {
 /// Runs the BLE host and the link, forever.
 ///
 /// The host's `runner` processes everything the controller sends (events, data) and must
-/// run all the time; `join` runs it next to the code that uses the host. Both live in
-/// this one task, so the host's resources can simply be locals here: the task's future
-/// is stored in a `static`, so they live as long as needed.
+/// run all the time; `select` runs it next to the code that uses the host and stops if
+/// either side exits (with `join`, a runner error would wait forever on `serve`'s loop).
+/// Both live in this one task, so the host's resources can simply be locals here: the
+/// task's future is stored in a `static`, so they live as long as needed.
 #[embassy_executor::task]
 async fn ble_link(connector: BleConnector<'static>) {
     let controller: ExternalController<_, HCI_SLOTS> = ExternalController::new(connector);
@@ -124,9 +122,10 @@ async fn ble_link(connector: BleConnector<'static>) {
         }
     };
 
-    let (result, ()) = join(runner.run(), serve(&mut peripheral, &server)).await;
-    if let Err(e) = result {
-        log(format_args!("ble: host stopped: {e:?}")).await;
+    match select(runner.run(), serve(&mut peripheral, &server)).await {
+        Either::First(Err(e)) => log(format_args!("ble: host stopped: {e:?}")).await,
+        Either::First(Ok(())) => log(format_args!("ble: host stopped")).await,
+        Either::Second(()) => {}
     }
 }
 
