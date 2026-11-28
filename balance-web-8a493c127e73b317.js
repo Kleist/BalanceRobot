@@ -25,6 +25,18 @@ export class App {
         wasm.app_frame(this.__wbg_ptr, now_ms);
     }
     /**
+     * The phone's motion sensor: `accelerationIncludingGravity` (`x`, `y`, `z`, m/s²) of a
+     * `devicemotion` event at `t_ms` (its `timeStamp`). Runs the tilt remote and sets
+     * the robot's target speed from it.
+     * @param {number} x
+     * @param {number} y
+     * @param {number} z
+     * @param {number} t_ms
+     */
+    motion(x, y, z, t_ms) {
+        wasm.app_motion(this.__wbg_ptr, x, y, z, t_ms);
+    }
+    /**
      * Sets up the simulation and finds the canvas with the id `canvas_id`.
      *
      * # Errors
@@ -71,6 +83,14 @@ export class App {
         if (ret[1]) {
             throw takeFromExternrefTable0(ret[0]);
         }
+    }
+    /**
+     * The drive button went down (`true`) or up (`false`). Letting go stops the robot at
+     * once, without waiting for the next motion reading.
+     * @param {boolean} held
+     */
+    set_held(held) {
+        wasm.app_set_held(this.__wbg_ptr, held);
     }
 }
 if (Symbol.dispose) App.prototype[Symbol.dispose] = App.prototype.free;

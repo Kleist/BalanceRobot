@@ -7,9 +7,9 @@
     <!-- trunk builds this crate to wasm and inserts the script tags that load it. -->
     
 <script type="module">
-import init, * as bindings from '/BalanceRobot/balance-web-92751868d89103b3.js';
+import init, * as bindings from '/BalanceRobot/balance-web-8a493c127e73b317.js';
 
-const wasm = await init({ module_or_path: '/BalanceRobot/balance-web-3422e1ad749f8a49_bg.wasm' });
+const wasm = await init({ module_or_path: '/BalanceRobot/balance-web-9f6c2e4e7e7ae866_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -28,16 +28,22 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       p { margin: 0 16px; opacity: 0.7; }
       /* The Rust code sizes the canvas's pixel buffer to this on-screen size. */
       /* touch-action: none keeps a drag on the canvas from scrolling or zooming the page. */
-      canvas { display: block; width: 100%; height: 70vh; touch-action: none; }
+      canvas { display: block; width: 100%; height: 60vh; touch-action: none; }
+      /* The drive button is held, not clicked: no text selection, callout or menu on a long press. */
+      #drive { display: block; width: calc(100% - 32px); height: 16vh; margin: 8px 16px; font-size: 1.3rem;
+               touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+      #drive.held { background: #3f7fd0; color: #fff; border-color: #3f7fd0; }
     </style>
-  <link rel="modulepreload" href="/BalanceRobot/balance-web-92751868d89103b3.js" crossorigin="anonymous" integrity="sha384-9655KP3BYzsEXCnKd8QmriEZd+EiwvI0gafliqrvydGdjNyHnagif00oKAncViYm"><link rel="preload" href="/BalanceRobot/balance-web-3422e1ad749f8a49_bg.wasm" crossorigin="anonymous" integrity="sha384-CMczTEggveGwS4EXXkKBsgqv5HIb6sj4TDuFLZO5ju8NGpHRisIwQf9xh/e/c85A" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/BalanceRobot/balance-web-8a493c127e73b317.js" crossorigin="anonymous" integrity="sha384-nUvR44V0BZAwqv+JSuHTbYZ//+s0ELxUQiJIwxl9ajWYkGT/wG/7HKan/wkv+QYy"><link rel="preload" href="/BalanceRobot/balance-web-9f6c2e4e7e7ae866_bg.wasm" crossorigin="anonymous" integrity="sha384-aLPgA8Q5wa38HoCITNT9muguGu0f5ddfZyKs7Wcg9J7oW8KI96oX1GUK3NygpjAM" as="fetch" type="application/wasm"></head>
   <body>
     <header>
       <h1>Balance robot simulator</h1>
       <button id="reset">Reset</button>
     </header>
-    <p>Tap beside the robot to poke it, or drag sideways to shove it harder.</p>
+    <p>Tap beside the robot to poke it, or drag sideways to shove it harder. Hold Drive and
+      tilt the phone (upright, screen facing you) to drive: away from you = forward.</p>
     <canvas id="robot"></canvas>
+    <button id="drive">Hold to drive</button>
     <script type="module">
       // trunk loads the wasm, then fires this event and puts the Rust exports on
       // window.wasmBindings. This script only forwards browser events to the Rust App:
@@ -53,6 +59,38 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
         });
         canvas.addEventListener("pointerup", (e) => app.pointer_up(e.offsetX));
         document.getElementById("reset").addEventListener("click", () => app.reset());
+
+        // The phone's accelerometer, gravity included: the same kind of reading as the
+        // micro:bit's. Rust maps it into the micro:bit's axes and runs its tilt code.
+        addEventListener("devicemotion", (e) => {
+          const a = e.accelerationIncludingGravity;
+          if (a) app.motion(a.x ?? NaN, a.y ?? NaN, a.z ?? NaN, e.timeStamp);
+        });
+        // iOS only sends motion events after the user allows it, asked from a tap.
+        let asked = false;
+        const askForMotion = () => {
+          if (asked || typeof DeviceMotionEvent?.requestPermission !== "function") return;
+          asked = true;
+          DeviceMotionEvent.requestPermission().catch(() => {});
+        };
+
+        // Drive is the phone's A+B: held = driving, the attitude at the press is the zero.
+        const drive = document.getElementById("drive");
+        const hold = (held) => {
+          drive.classList.toggle("held", held);
+          app.set_held(held);
+        };
+        drive.addEventListener("pointerdown", (e) => {
+          askForMotion();
+          drive.setPointerCapture(e.pointerId);
+          hold(true);
+        });
+        for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
+          drive.addEventListener(ev, () => hold(false));
+        }
+        drive.addEventListener("contextmenu", (e) => e.preventDefault());
+        // Switching apps or tabs never leaves it driving.
+        document.addEventListener("visibilitychange", () => hold(false));
         const loop = (now) => {
           app.frame(now);
           requestAnimationFrame(loop);
