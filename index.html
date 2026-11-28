@@ -7,9 +7,9 @@
     <!-- trunk builds this crate to wasm and inserts the script tags that load it. -->
     
 <script type="module">
-import init, * as bindings from '/BalanceRobot/balance-web-c1006621abbd3130.js';
+import init, * as bindings from '/BalanceRobot/balance-web-92751868d89103b3.js';
 
-const wasm = await init({ module_or_path: '/BalanceRobot/balance-web-76ec32275deca29e_bg.wasm' });
+const wasm = await init({ module_or_path: '/BalanceRobot/balance-web-868568209a45ad5e_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -22,20 +22,37 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       :root { color-scheme: light dark; }
       body { margin: 0; font-family: system-ui, sans-serif; background: #fff; color: #111; }
       @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } }
-      h1 { font-size: 1.2rem; margin: 16px; }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px; }
+      h1 { font-size: 1.2rem; margin: 0; }
+      button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid currentColor; background: none; color: inherit; }
+      p { margin: 0 16px; opacity: 0.7; }
       /* The Rust code sizes the canvas's pixel buffer to this on-screen size. */
-      canvas { display: block; width: 100%; height: 70vh; }
+      /* touch-action: none keeps a drag on the canvas from scrolling or zooming the page. */
+      canvas { display: block; width: 100%; height: 70vh; touch-action: none; }
     </style>
-  <link rel="modulepreload" href="/BalanceRobot/balance-web-c1006621abbd3130.js" crossorigin="anonymous" integrity="sha384-4GaUjmxUSj6ENYyvdullz7mXOZA4YFfYUldtWVAud0UC4UVjzRz91QeeKaK3SGcE"><link rel="preload" href="/BalanceRobot/balance-web-76ec32275deca29e_bg.wasm" crossorigin="anonymous" integrity="sha384-0xDKkK2CW0mgcethNYMjzItxmzBrddIVPJYHcN6eL0ikWSeA79v8bKjPCg0SoHDP" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/BalanceRobot/balance-web-92751868d89103b3.js" crossorigin="anonymous" integrity="sha384-9655KP3BYzsEXCnKd8QmriEZd+EiwvI0gafliqrvydGdjNyHnagif00oKAncViYm"><link rel="preload" href="/BalanceRobot/balance-web-868568209a45ad5e_bg.wasm" crossorigin="anonymous" integrity="sha384-cExTIkjFkpHimEK6hbvlLePHVFw24260scnF/lyxOV7xLUEM4weNR/f4qupQ3oyd" as="fetch" type="application/wasm"></head>
   <body>
-    <h1>Balance robot simulator</h1>
+    <header>
+      <h1>Balance robot simulator</h1>
+      <button id="reset">Reset</button>
+    </header>
+    <p>Tap beside the robot to poke it, or drag sideways to shove it harder.</p>
     <canvas id="robot"></canvas>
     <script type="module">
       // trunk loads the wasm, then fires this event and puts the Rust exports on
-      // window.wasmBindings. The browser calls `loop` once per screen refresh; the
-      // simulation itself (and the drawing) is all Rust, in App.frame.
+      // window.wasmBindings. This script only forwards browser events to the Rust App:
+      // the simulation, the drawing and what a tap or drag means are all Rust.
       addEventListener("TrunkApplicationStarted", () => {
         const app = new window.wasmBindings.App("robot");
+        const canvas = document.getElementById("robot");
+        // Pointer events cover mouse, touch and pen alike. Capturing the pointer keeps the
+        // release coming to the canvas even if the finger ends up outside it.
+        canvas.addEventListener("pointerdown", (e) => {
+          canvas.setPointerCapture(e.pointerId);
+          app.pointer_down(e.offsetX);
+        });
+        canvas.addEventListener("pointerup", (e) => app.pointer_up(e.offsetX));
+        document.getElementById("reset").addEventListener("click", () => app.reset());
         const loop = (now) => {
           app.frame(now);
           requestAnimationFrame(loop);

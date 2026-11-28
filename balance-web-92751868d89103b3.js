@@ -44,6 +44,34 @@ export class App {
         AppFinalization.register(this, this.__wbg_ptr, this);
         return this;
     }
+    /**
+     * A finger or mouse button went down at `x_px` (CSS pixels from the canvas's left).
+     * @param {number} x_px
+     */
+    pointer_down(x_px) {
+        wasm.app_pointer_down(this.__wbg_ptr, x_px);
+    }
+    /**
+     * It came up again at `x_px`: push the robot (see [`input`]). Does nothing once the
+     * robot has fallen, or without a matching [`App::pointer_down`].
+     * @param {number} x_px
+     */
+    pointer_up(x_px) {
+        wasm.app_pointer_up(this.__wbg_ptr, x_px);
+    }
+    /**
+     * Stands the robot up again: a fresh simulation, let go at the start tilt.
+     *
+     * # Errors
+     *
+     * As [`App::new`].
+     */
+    reset() {
+        const ret = wasm.app_reset(this.__wbg_ptr);
+        if (ret[1]) {
+            throw takeFromExternrefTable0(ret[0]);
+        }
+    }
 }
 if (Symbol.dispose) App.prototype[Symbol.dispose] = App.prototype.free;
 function __wbg_get_imports() {
