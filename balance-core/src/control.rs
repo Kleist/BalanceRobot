@@ -13,6 +13,11 @@
 //! 3. gyro-only pitch (for the log: shows the drift) and the complementary
 //!    filter pitch (the estimate the controller uses);
 //! 4. PID on the filter pitch → motor command in −1..=1.
+//!
+//! The PID's setpoint is not simply 0°: speed and position feedback move it
+//! (see [`Gains::kv`], [`Gains::kx`]), and a target speed from the remote
+//! ([`Controller::set_target_speed`]) shifts both, so the robot settles at
+//! that speed instead of standing still.
 
 use crate::{
     attitude::{ComplementaryFilter, accel_pitch_deg},
@@ -85,6 +90,15 @@ pub struct Config {
     /// real position, the robot then leans back by at most this much
     /// instead of an angle it can't hold.
     pub max_position_lean_deg: f32,
+    /// Largest target speed a remote may ask for, as a fraction of full
+    /// speed ([`Controller::set_target_speed`] clamps to it). The rest is the
+    /// headroom the controller needs to keep balancing while it drives.
+    pub max_target_speed: f32,
+    /// How fast the target speed may change, in fractions of full speed per
+    /// second. A step in the target would make the controller lurch: to
+    /// speed up, the robot must first lean forward, i.e. drive *backward* a
+    /// little; the ramp keeps that lean small.
+    pub target_rate_per_s: f32,
 }
 
 impl Config {
@@ -124,6 +138,8 @@ impl Config {
     ///   ki ±30 % do (1 of 82 runs each).
     /// - position lean clamped to 3° (`max_position_lean_deg`).
     /// - speed estimate τ 50 ms: the motor model's lag (estimated).
+    /// - target speed at most 0.5 of full speed (~0.2 m/s), changing by at
+    ///   most 0.5 per second (step E: speed setpoint, `speed_step` example).
     pub const PROTOTYPE: Self = Self {
         gyro_lsb_per_dps: 65.5,
         balance_pitch_deg: -4.2,
@@ -139,6 +155,8 @@ impl Config {
         },
         speed_tau_s: 0.05,
         max_position_lean_deg: 3.0,
+        max_target_speed: 0.5,
+        target_rate_per_s: 0.5,
     };
 
     /// Raw gyro LSB `[x, y, z]` to °/s (bias not removed).
@@ -206,9 +224,13 @@ pub struct Output {
     /// forward: the command through a first-order lag (no encoders).
     pub speed_est: f32,
     /// Estimated distance travelled since the motors came on, in full-speed
-    /// seconds (the integral of `speed_est`; clamped, see
-    /// [`Config::max_position_lean_deg`]).
+    /// seconds, *relative to where the target speed would have taken it*: the
+    /// integral of `speed_est − target_speed` (clamped, see
+    /// [`Config::max_position_lean_deg`]). Standing still with no target, it
+    /// is simply the distance from the start.
     pub pos_est: f32,
+    /// The target speed in effect (after the ramp), fraction of full speed.
+    pub target_speed: f32,
 }
 
 /// The controller's state between steps.
@@ -221,6 +243,11 @@ pub struct Controller {
     pid: Pid,
     speed_est: f32,
     pos_est: f32,
+    /// The target speed the remote asked for (clamped).
+    requested_speed: f32,
+    /// The target speed in effect: follows `requested_speed` at most at
+    /// `target_rate_per_s`.
+    target_speed: f32,
 }
 
 impl Controller {
@@ -237,13 +264,25 @@ impl Controller {
             pid: Pid::new(kp, ki, kd, -1.0, 1.0),
             speed_est: 0.0,
             pos_est: 0.0,
+            requested_speed: 0.0,
+            target_speed: 0.0,
         }
     }
 
+    /// Asks the robot to drive at `speed` (fraction of full speed, positive =
+    /// forward), clamped to [`Config::max_target_speed`]. The target in effect
+    /// ramps there at [`Config::target_rate_per_s`]. 0 = stand still. Stays
+    /// until the next call: the caller (the remote link) sets 0 when the
+    /// remote lets go or the link drops.
+    pub fn set_target_speed(&mut self, speed: f32) {
+        let max = self.config.max_target_speed;
+        self.requested_speed = speed.clamp(-max, max);
+    }
+
     /// Forgets the PID's I term and D history and sets the speed and position
-    /// estimates to 0 (the wheels stand while the motors are off, and the
-    /// position is held relative to where the robot is let go); the pitch
-    /// estimates keep running.
+    /// estimates and the target speed to 0 (the wheels stand while the motors
+    /// are off, and the position is held relative to where the robot is let
+    /// go); the pitch estimates keep running.
     ///
     /// Call it while the motors are off (fallen, held, cut off): the pitch
     /// isn't 0 then and nothing corrects it, so the I term would wind up to
@@ -253,6 +292,8 @@ impl Controller {
         self.pid.reset();
         self.speed_est = 0.0;
         self.pos_est = 0.0;
+        self.requested_speed = 0.0;
+        self.target_speed = 0.0;
     }
 
     /// Processes one IMU sample taken `dt_s` after the previous one.
@@ -281,17 +322,25 @@ impl Controller {
         //
         // Position feedback adds kx · position: the I term can then settle
         // with the robot standing still (see `Gains::kx`).
+        //
+        // A target speed shifts both: the speed feedback acts on the speed
+        // error `speed − target`, and the position is measured from where a
+        // robot rolling exactly at the target would be. So P and I only
+        // settle once the robot rolls at the target speed, and when the
+        // target goes back to 0 it holds the spot where it stopped.
+        let step = self.config.target_rate_per_s * dt_s;
+        self.target_speed += (self.requested_speed - self.target_speed).clamp(-step, step);
         let Gains { kv, kx, .. } = self.config.gains;
         let max_lean = self.config.max_position_lean_deg;
         let position_lean = (kx * self.pos_est).clamp(-max_lean, max_lean);
-        let setpoint = -kv * self.speed_est - position_lean;
+        let setpoint = -kv * (self.speed_est - self.target_speed) - position_lean;
         let motor_cmd = clamp_duty(-self.pid.update(setpoint, filter_pitch, dt_s));
 
         // The motors behave like speed sources and the deadband compensation
         // makes the duty roughly proportional to the speed, so the wheels
         // follow the command with the motor's lag.
         self.speed_est += (motor_cmd - self.speed_est) * dt_s / self.config.speed_tau_s;
-        self.pos_est += self.speed_est * dt_s;
+        self.pos_est += (self.speed_est - self.target_speed) * dt_s;
         // Stop the estimate where the lean it asks for is clamped, so it
         // comes back within seconds once the robot rolls back (like
         // anti-windup for the I term).
@@ -308,6 +357,7 @@ impl Controller {
             motor_cmd,
             speed_est: self.speed_est,
             pos_est: self.pos_est,
+            target_speed: self.target_speed,
         }
     }
 }
@@ -526,5 +576,73 @@ mod tests {
         };
         assert_close(run(0), 0.0, 1e-4);
         assert!(run(655) > 0.0);
+    }
+
+    #[test]
+    fn target_speed_is_clamped_and_ramped() {
+        let mut controller = with_gains(0.0, 0.0, 0.0);
+        controller.set_target_speed(2.0);
+        // 0.5 per second: after 1 s (500 steps) it is at 0.5, the clamp.
+        let mut out = controller.step(&sample(0.0, 0), DT);
+        assert_close(out.target_speed, 0.5 * DT, 1e-6);
+        for _ in 0..1000 {
+            out = controller.step(&sample(0.0, 0), DT);
+        }
+        assert_close(out.target_speed, Config::PROTOTYPE.max_target_speed, 1e-4);
+        controller.set_target_speed(-0.1);
+        for _ in 0..600 {
+            out = controller.step(&sample(0.0, 0), DT);
+        }
+        assert_close(out.target_speed, -0.1, 1e-4);
+        controller.reset_pid();
+        assert_close(controller.step(&sample(0.0, 0), DT).target_speed, 0.0, 1e-6);
+    }
+
+    #[test]
+    fn speed_feedback_acts_on_the_speed_error() {
+        // P only with kv 6, held level: once the target is in effect, the
+        // command settles where c = kp · kv · (c − target), i.e.
+        // c = −kp · kv · target / (1 − kp · kv). *Backward* for a forward
+        // target: to speed up, a balancing robot must first lean forward, and
+        // it gets there by driving its wheels back under it. Held level, the
+        // lean never comes, so it keeps asking.
+        let mut controller = Controller::new(
+            Config {
+                gains: Gains {
+                    kp: 0.05,
+                    ki: 0.0,
+                    kd: 0.0,
+                    kv: 6.0,
+                    kx: 0.0,
+                },
+                ..Config::PROTOTYPE
+            },
+            GyroBias([0.0; 3]),
+        );
+        controller.set_target_speed(0.2);
+        let mut out = controller.step(&sample(0.0, 0), DT);
+        for _ in 0..2000 {
+            out = controller.step(&sample(0.0, 0), DT);
+        }
+        assert_close(out.motor_cmd, -0.3 * 0.2 / 0.7, 2e-3);
+    }
+
+    #[test]
+    fn position_is_measured_from_the_target_trajectory() {
+        // Rolling exactly at the target keeps the position error at 0: with
+        // P only at 0° and kx on, the position estimate only grows by
+        // (speed − target) · dt.
+        let mut controller = with_gains(0.09, 0.0, 0.0);
+        controller.set_target_speed(0.2);
+        let mut prev = controller.step(&sample(0.0, 0), DT);
+        for _ in 0..500 {
+            let out = controller.step(&sample(0.0, 0), DT);
+            assert_close(
+                out.pos_est - prev.pos_est,
+                (out.speed_est - out.target_speed) * DT,
+                1e-6,
+            );
+            prev = out;
+        }
     }
 }
