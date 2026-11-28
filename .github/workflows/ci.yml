@@ -74,7 +74,14 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: firmware-elf
-          path: firmware/target/riscv32imc-unknown-none-elf/release/balance-robot
+          path: |
+            firmware/target/riscv32imc-unknown-none-elf/release/balance
+            firmware/target/riscv32imc-unknown-none-elf/release/ble_link
+            firmware/target/riscv32imc-unknown-none-elf/release/deadband_test
+            firmware/target/riscv32imc-unknown-none-elf/release/imu_log
+            firmware/target/riscv32imc-unknown-none-elf/release/motor_check
+            firmware/target/riscv32imc-unknown-none-elf/release/sign_check
+          if-no-files-found: error
 
   remote:
     name: Remote (micro:bit v2)
@@ -100,6 +107,7 @@ jobs:
         with:
           name: remote-elf
           path: remote/target/thumbv7em-none-eabihf/release/balance-remote
+          if-no-files-found: error
 
   docs:
     name: Docs
