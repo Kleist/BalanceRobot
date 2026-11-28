@@ -6,6 +6,7 @@
 
 use std::f64::consts::TAU;
 
+use balance_core::remote::Command;
 use sim::closed_loop::Tick;
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
@@ -28,6 +29,17 @@ pub struct Robot {
     pub com_height_m: f64,
     /// The simulated battery voltage.
     pub battery_v: f64,
+}
+
+/// The phone remote's state, for the readout.
+#[derive(Debug, Clone, Copy)]
+pub struct Remote {
+    /// The drive button is held.
+    pub held: bool,
+    /// At least one motion reading has come in.
+    pub has_sensor: bool,
+    /// The latest command.
+    pub command: Command,
 }
 
 /// Where the drawing put the world, so screen positions can be turned back into metres.
@@ -55,6 +67,7 @@ pub fn draw(
     tick: &Tick,
     fell_at_s: Option<f64>,
     last_push_deg_s: Option<f64>,
+    remote: &Remote,
 ) -> Layout {
     let (width, height) = fit_to_screen(canvas, ctx);
     let ink = text_colour(canvas);
@@ -125,6 +138,8 @@ pub fn draw(
         format!("speed {:+.1} cm/s", tick.axle_vel_m_s * 100.0),
         format!("position {:+.1} cm", tick.axle_pos_m * 100.0),
         format!("motor {:+.2}", tick.motor_cmd),
+        format!("target speed {:+.2}", tick.target_speed),
+        remote_line(remote),
         format!("battery {:.1} V", robot.battery_v),
         last_push_deg_s.map_or_else(String::new, |p| format!("last push {p:+.0}°/s")),
         fell_at_s.map_or_else(String::new, |t| format!("fell after {t:.2} s, press Reset")),
@@ -138,6 +153,18 @@ pub fn draw(
     Layout {
         axle_x_px: axle.0,
         px_per_m,
+    }
+}
+
+/// What the phone remote is doing, in one line.
+fn remote_line(remote: &Remote) -> String {
+    match (remote.held, remote.has_sensor) {
+        (false, _) => "tilt: hold Drive".into(),
+        (true, false) => "tilt: no motion sensor".into(),
+        (true, true) => format!(
+            "tilt: speed {:+.2}, turn {:+.2}",
+            remote.command.speed, remote.command.turn
+        ),
     }
 }
 
