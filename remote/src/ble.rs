@@ -54,6 +54,10 @@ const MAX_SERVICES: usize = 1;
 const STATS_PERIOD: Duration = Duration::from_secs(1);
 /// Wait before scanning again after something failed.
 const RETRY_DELAY: Duration = Duration::from_secs(1);
+/// Give up on a connection attempt after this long and go back to scanning. Without a
+/// timeout, `central.connect` waits forever if the robot powers off or leaves range
+/// right after we hear its advertisement.
+const CONNECT_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The connection counts as lost when nothing is heard from the robot for this long
 /// (both sides then give up on it). The default is 8 s, which would make the remote
@@ -235,10 +239,18 @@ async fn link_loop(
                 ..RequestedConnParams::default()
             },
         };
-        let connection = match central.connect(&config).await {
-            Ok(connection) => connection,
-            Err(e) => {
+        let connection = match select(central.connect(&config), Timer::after(CONNECT_TIMEOUT)).await
+        {
+            Either::First(Ok(connection)) => connection,
+            Either::First(Err(e)) => {
                 defmt::warn!("ble: connect failed: {}", e);
+                Timer::after(RETRY_DELAY).await;
+                continue;
+            }
+            Either::Second(()) => {
+                defmt::warn!("ble: connect timed out");
+                // Dropping `connect` asks the runner to cancel `LE Create Connection`
+                // asynchronously; waiting `RETRY_DELAY` gives it time before scanning again.
                 Timer::after(RETRY_DELAY).await;
                 continue;
             }
