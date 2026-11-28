@@ -62,6 +62,9 @@ pub struct Tick {
     pub axle_vel_m_s: f64,
     /// Axle position in m from where it was let go.
     pub axle_pos_m: f64,
+    /// The controller's target speed in effect, fraction of full speed (see
+    /// [`Sim::set_target_speed`]).
+    pub target_speed: f32,
 }
 
 /// One simulated robot.
@@ -190,6 +193,13 @@ impl Sim {
         self.state.pitch_rate_rad_s += pitch_rate_deg_s.to_radians();
     }
 
+    /// Asks the controller to drive at `speed` (fraction of full speed), as
+    /// the remote does: see
+    /// [`Controller::set_target_speed`](balance_core::control::Controller::set_target_speed).
+    pub fn set_target_speed(&mut self, speed: f32) {
+        self.controller.set_target_speed(speed);
+    }
+
     /// Advances one controller period (2 ms).
     pub fn tick(&mut self) -> Tick {
         let axle_accel = self.motor.axle_accel(self.cmd, self.state.axle_vel_m_s);
@@ -213,6 +223,7 @@ impl Sim {
             duty,
             axle_vel_m_s: self.state.axle_vel_m_s,
             axle_pos_m: self.state.axle_pos_m,
+            target_speed: out.target_speed,
         };
 
         self.in_flight.push_back(duty);
@@ -234,7 +245,8 @@ impl Sim {
         tick
     }
 
-    /// Runs for up to `duration_s` or until the robot falls.
+    /// Runs until `duration_s` seconds since the robot was let go (the
+    /// ticks' `t_s`, not `duration_s` more), or until it falls.
     pub fn run(&mut self, duration_s: f64) -> Run {
         let mut ticks = Vec::new();
         loop {
@@ -682,7 +694,8 @@ mod tests {
             .with_drive(balance_core::drive::Drive::PROTOTYPE);
         assert_eq!(sim.run(3.0).fell_at_s, None);
         sim.push(pitch_rate_deg_s);
-        sim.run(5.0).fell_at_s.is_none()
+        // `run` runs until 8 s since the start: 5 s after the push.
+        sim.run(8.0).fell_at_s.is_none()
     }
 
     #[test]
@@ -693,5 +706,40 @@ mod tests {
         assert!(survives_push(-100.0));
         assert!(!survives_push(300.0));
         assert!(!survives_push(-300.0));
+    }
+
+    // Speed setpoint (step E: speed setpoint, simulation first).
+
+    #[test]
+    fn follows_a_target_speed_and_stops_again() {
+        // As the `speed_step` example: target 0.2 of full speed (8 cm/s)
+        // from 2 s to 8 s, then 0.
+        let mut sim = Sim::prototype(Config::PROTOTYPE.gains, 0.0)
+            .unwrap()
+            .with_drive(balance_core::drive::Drive::PROTOTYPE);
+        assert_eq!(sim.run(2.0).fell_at_s, None);
+        sim.set_target_speed(0.2);
+        // `run` runs until the given time since the start, not for that long.
+        let driving = sim.run(8.0);
+        assert_eq!(driving.fell_at_s, None);
+        // Mean speed over the last 3 s of driving: within 25 % of the target.
+        let last: Vec<_> = driving.ticks.iter().filter(|t| t.t_s >= 5.0).collect();
+        #[allow(clippy::cast_precision_loss, reason = "a few thousand ticks")]
+        let mean = last.iter().map(|t| t.axle_vel_m_s).sum::<f64>() / last.len() as f64;
+        assert!((mean - 0.2 * 0.41).abs() < 0.25 * 0.2 * 0.41, "{mean} m/s");
+        sim.set_target_speed(0.0);
+        let stopping = sim.run(14.0);
+        assert_eq!(stopping.fell_at_s, None);
+        // Stopped: it rocks on the spot (stick-slip), but over the last 2 s
+        // it has moved less than 2 cm.
+        let pos_at = |t_s: f64| {
+            stopping
+                .ticks
+                .iter()
+                .find(|t| t.t_s >= t_s)
+                .map_or(f64::NAN, |t| t.axle_pos_m)
+        };
+        let moved = (pos_at(14.0) - pos_at(12.0)).abs();
+        assert!(moved < 0.02, "moved {moved} m");
     }
 }
