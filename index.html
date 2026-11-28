@@ -9,7 +9,7 @@
 <script type="module">
 import init, * as bindings from '/BalanceRobot/balance-web-92751868d89103b3.js';
 
-const wasm = await init({ module_or_path: '/BalanceRobot/balance-web-868568209a45ad5e_bg.wasm' });
+const wasm = await init({ module_or_path: '/BalanceRobot/balance-web-3422e1ad749f8a49_bg.wasm' });
 
 
 window.wasmBindings = bindings;
@@ -30,7 +30,7 @@ dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
       /* touch-action: none keeps a drag on the canvas from scrolling or zooming the page. */
       canvas { display: block; width: 100%; height: 70vh; touch-action: none; }
     </style>
-  <link rel="modulepreload" href="/BalanceRobot/balance-web-92751868d89103b3.js" crossorigin="anonymous" integrity="sha384-9655KP3BYzsEXCnKd8QmriEZd+EiwvI0gafliqrvydGdjNyHnagif00oKAncViYm"><link rel="preload" href="/BalanceRobot/balance-web-868568209a45ad5e_bg.wasm" crossorigin="anonymous" integrity="sha384-cExTIkjFkpHimEK6hbvlLePHVFw24260scnF/lyxOV7xLUEM4weNR/f4qupQ3oyd" as="fetch" type="application/wasm"></head>
+  <link rel="modulepreload" href="/BalanceRobot/balance-web-92751868d89103b3.js" crossorigin="anonymous" integrity="sha384-9655KP3BYzsEXCnKd8QmriEZd+EiwvI0gafliqrvydGdjNyHnagif00oKAncViYm"><link rel="preload" href="/BalanceRobot/balance-web-3422e1ad749f8a49_bg.wasm" crossorigin="anonymous" integrity="sha384-CMczTEggveGwS4EXXkKBsgqv5HIb6sj4TDuFLZO5ju8NGpHRisIwQf9xh/e/c85A" as="fetch" type="application/wasm"></head>
   <body>
     <header>
       <h1>Balance robot simulator</h1>
