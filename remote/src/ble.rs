@@ -25,10 +25,7 @@ use core::sync::atomic::{AtomicBool, Ordering};
 
 use balance_core::link::{self, PACKET_UUID, Packet, SERVICE_UUID};
 use embassy_executor::Spawner;
-use embassy_futures::{
-    join::join,
-    select::{Either, select},
-};
+use embassy_futures::select::{Either, select};
 use embassy_nrf::{Peri, peripherals, rng};
 use embassy_sync::{blocking_mutex::raw::CriticalSectionRawMutex, signal::Signal};
 use embassy_time::{Duration, Instant, Timer};
@@ -186,7 +183,8 @@ impl EventHandler for ScanHandler {
 
 /// Runs the BLE host and the link, forever. As on the robot, the host's `runner` must
 /// run all the time (here it also hands advertising reports to `ScanHandler`), next to
-/// the code that uses the host.
+/// the code that uses the host; `select` ensures a runner failure is logged instead of
+/// waiting forever on `link_loop`.
 #[embassy_executor::task]
 async fn central(sdc: Sdc) {
     let mut resources: HostResources<DefaultPacketPool, CONNECTIONS, L2CAP_CHANNELS> =
@@ -196,14 +194,18 @@ async fn central(sdc: Sdc) {
         .build();
     let mut runner = stack.runner();
     let mut central = stack.central();
-    let (result, ()) = join(
+    match select(
         runner.run_with_handler(&ScanHandler),
         link_loop(&stack, &mut central),
     )
-    .await;
-    if let Err(e) = result {
-        defmt::error!("ble: host stopped: {}", e);
+    .await
+    {
+        Either::First(Err(e)) => defmt::error!("ble: host stopped: {}", e),
+        Either::First(Ok(())) => defmt::warn!("ble: host stopped"),
+        Either::Second(()) => {}
     }
+    // If the runner stopped while connected, `link_loop` was dropped before clearing it.
+    CONNECTED.store(false, Ordering::Relaxed);
 }
 
 /// Scan, connect, write packets until the connection drops; again, forever.
