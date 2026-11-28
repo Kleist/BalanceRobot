@@ -30,14 +30,32 @@ pub struct Robot {
     pub battery_v: f64,
 }
 
-/// Draws `tick` filling the canvas. `fell_at_s` is when the robot fell, if it did.
+/// Where the drawing put the world, so screen positions can be turned back into metres.
+#[derive(Debug, Clone, Copy)]
+pub struct Layout {
+    /// The axle's x on screen, in CSS pixels.
+    pub axle_x_px: f64,
+    /// Scale, in CSS pixels per metre.
+    pub px_per_m: f64,
+}
+
+impl Layout {
+    /// Screen x (CSS pixels) → metres forward of the axle.
+    pub fn x_m(&self, x_px: f64) -> f64 {
+        (x_px - self.axle_x_px) / self.px_per_m
+    }
+}
+
+/// Draws `tick` filling the canvas. `fell_at_s` is when the robot fell, if it did;
+/// `last_push_deg_s` the latest push, if any.
 pub fn draw(
     canvas: &HtmlCanvasElement,
     ctx: &CanvasRenderingContext2d,
     robot: &Robot,
     tick: &Tick,
     fell_at_s: Option<f64>,
-) {
+    last_push_deg_s: Option<f64>,
+) -> Layout {
     let (width, height) = fit_to_screen(canvas, ctx);
     let ink = text_colour(canvas);
     ctx.clear_rect(0.0, 0.0, width, height);
@@ -108,12 +126,18 @@ pub fn draw(
         format!("position {:+.1} cm", tick.axle_pos_m * 100.0),
         format!("motor {:+.2}", tick.motor_cmd),
         format!("battery {:.1} V", robot.battery_v),
-        fell_at_s.map_or_else(String::new, |t| format!("fell after {t:.2} s")),
+        last_push_deg_s.map_or_else(String::new, |p| format!("last push {p:+.0}°/s")),
+        fell_at_s.map_or_else(String::new, |t| format!("fell after {t:.2} s, press Reset")),
     ];
     for (i, text) in lines.iter().enumerate() {
         #[allow(clippy::cast_precision_loss, reason = "a handful of lines")]
         let y = 24.0 + 20.0 * i as f64;
         let _ = ctx.fill_text(text, 12.0, y);
+    }
+
+    Layout {
+        axle_x_px: axle.0,
+        px_per_m,
     }
 }
 

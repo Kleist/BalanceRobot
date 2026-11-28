@@ -179,6 +179,17 @@ impl Sim {
         }
     }
 
+    /// Shoves the robot: its pitch rate jumps by `pitch_rate_deg_s` (positive
+    /// tips it forward), as from a short tap on the body.
+    ///
+    /// A tap is a short horizontal impulse `J` at some height `h` on the body.
+    /// With the wheels held by the motors' gearboxes the body turns about the
+    /// axle, so its pitch rate jumps by `J·h / I` (`I` about the axle) while
+    /// the axle hardly moves. That jump is all this models.
+    pub fn push(&mut self, pitch_rate_deg_s: f64) {
+        self.state.pitch_rate_rad_s += pitch_rate_deg_s.to_radians();
+    }
+
     /// Advances one controller period (2 ms).
     pub fn tick(&mut self) -> Tick {
         let axle_accel = self.motor.axle_accel(self.cmd, self.state.axle_vel_m_s);
@@ -659,5 +670,28 @@ mod tests {
             let end = held.last().unwrap().axle_pos_m.abs();
             assert!((0.05..0.15).contains(&end), "kx 4, {offset}°: {end} m");
         }
+    }
+
+    // Pushes (step I3).
+
+    /// The prototype as on the floor (deadband motor + `Drive::PROTOTYPE`),
+    /// standing for 3 s, then pushed: true if it is still up 5 s later.
+    fn survives_push(pitch_rate_deg_s: f64) -> bool {
+        let mut sim = Sim::prototype(Config::PROTOTYPE.gains, 0.0)
+            .unwrap()
+            .with_drive(balance_core::drive::Drive::PROTOTYPE);
+        assert_eq!(sim.run(3.0).fell_at_s, None);
+        sim.push(pitch_rate_deg_s);
+        sim.run(5.0).fell_at_s.is_none()
+    }
+
+    #[test]
+    fn catches_a_small_push_either_way_but_not_a_big_one() {
+        // The limit is the motors' top speed: a push of ~170 °/s forward
+        // needs the wheels at full speed (0.41 m/s) to catch it.
+        assert!(survives_push(100.0));
+        assert!(survives_push(-100.0));
+        assert!(!survives_push(300.0));
+        assert!(!survives_push(-300.0));
     }
 }
