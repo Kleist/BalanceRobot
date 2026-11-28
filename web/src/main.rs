@@ -3,10 +3,13 @@
 //! Built with `trunk` into a static page (`index.html` + JS glue + `.wasm`), which GitHub
 //! Pages serves. Rust does the work: [`App`] runs the same simulation as
 //! `cargo run -p sim --example balance` (physics, IMU and motor models, and the firmware's
-//! own controller from `balance-core`) at real time and draws it on a canvas. The page's
-//! JavaScript only calls [`App::frame`] once per screen refresh.
+//! own controller from `balance-core`) at real time and draws it on a canvas. Tap or drag
+//! on the canvas to push the robot; Reset stands it up again. The page's JavaScript only
+//! forwards the browser's events: [`App::frame`] once per screen refresh, the pointer
+//! presses, and the Reset button.
 
 mod clock;
+mod input;
 mod view;
 
 use balance_core::{control::Config, drive::Drive, gyro::CalibrationError};
@@ -19,7 +22,10 @@ use sim::{
 use wasm_bindgen::{JsCast, JsValue, prelude::wasm_bindgen};
 use web_sys::{CanvasRenderingContext2d, HtmlCanvasElement};
 
-use crate::{clock::Clock, view::Robot};
+use crate::{
+    clock::Clock,
+    view::{Layout, Robot},
+};
 
 /// Pitch the simulated robot is let go at, in degrees (as in step I2's check).
 const START_PITCH_DEG: f64 = 5.0;
@@ -36,6 +42,11 @@ pub struct App {
     /// The latest controller tick: what is drawn.
     last: Option<Tick>,
     fell_at_s: Option<f64>,
+    last_push_deg_s: Option<f64>,
+    /// Where the last frame drew the world (for turning pointer positions into metres).
+    layout: Option<Layout>,
+    /// Where the current press started: x in CSS pixels, from the canvas's left edge.
+    press_x_px: Option<f64>,
     canvas: HtmlCanvasElement,
     ctx: CanvasRenderingContext2d,
     robot: Robot,
@@ -68,6 +79,9 @@ impl App {
             clock: Clock::new(f64::from(DT_S) * 1000.0),
             last: None,
             fell_at_s: None,
+            last_push_deg_s: None,
+            layout: None,
+            press_x_px: None,
             canvas,
             ctx,
             robot: Robot {
@@ -92,8 +106,52 @@ impl App {
             self.last = Some(tick);
         }
         if let Some(tick) = &self.last {
-            view::draw(&self.canvas, &self.ctx, &self.robot, tick, self.fell_at_s);
+            self.layout = Some(view::draw(
+                &self.canvas,
+                &self.ctx,
+                &self.robot,
+                tick,
+                self.fell_at_s,
+                self.last_push_deg_s,
+            ));
         }
+    }
+
+    /// A finger or mouse button went down at `x_px` (CSS pixels from the canvas's left).
+    pub fn pointer_down(&mut self, x_px: f64) {
+        self.press_x_px = Some(x_px);
+    }
+
+    /// It came up again at `x_px`: push the robot (see [`input`]). Does nothing once the
+    /// robot has fallen, or without a matching [`App::pointer_down`].
+    pub fn pointer_up(&mut self, x_px: f64) {
+        let (Some(down_px), Some(layout)) = (self.press_x_px.take(), self.layout) else {
+            return;
+        };
+        if self.fell_at_s.is_some() {
+            return;
+        }
+        let push = input::push_deg_s(
+            layout.x_m(down_px),
+            layout.x_m(x_px),
+            (x_px - down_px).abs(),
+        );
+        self.sim.push(push);
+        self.last_push_deg_s = Some(push);
+    }
+
+    /// Stands the robot up again: a fresh simulation, let go at the start tilt.
+    ///
+    /// # Errors
+    ///
+    /// As [`App::new`].
+    pub fn reset(&mut self) -> Result<(), JsValue> {
+        self.sim = robot_sim()
+            .map_err(|e| JsValue::from_str(&format!("gyro calibration failed: {e:?}")))?;
+        self.last = None;
+        self.fell_at_s = None;
+        self.last_push_deg_s = None;
+        Ok(())
     }
 }
 

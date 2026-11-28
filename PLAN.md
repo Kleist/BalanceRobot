@@ -148,9 +148,8 @@ A static web app on **GitHub Pages** turns any phone into a tilt remote, and its
 - Deploy: a GitHub Actions job builds the page and pushes it to the `gh-pages` branch that Pages serves: `main` at the site root, each PR as a preview in `pr-preview/pr-<number>/`, so changes can be tried on a phone before merging.
 - Browser support: the simulator runs everywhere. Web Bluetooth works in Chrome on Android, Windows, macOS and ChromeOS, not in Safari or Firefox; on iPhone use the Bluefy browser. DeviceOrientation on iPhone needs a tap to grant permission; both APIs need HTTPS, which Pages provides.
 
-Steps I3-I4 need no hardware and can start right away (I1-I2 are done, see `HISTORY.md`).
+Step I4 needs no hardware and can start right away (I1-I3 are done, see `HISTORY.md`).
 
-- [ ] I3. Push the robot: a tap or drag on the canvas gives it a shove; a reset button stands it up. Check: it catches small pushes and falls on big ones
 - [ ] I4. Phone tilt into the simulator, with the grip and tilt math from group E. Check: hold the button and tilt, the simulated robot drives; let go and it stops
 - [ ] I5. Web Bluetooth to the real robot (needs the robot's GATT step in group E). Check: the robot logs `# remote:` lines from the phone; closing the tab trips the link watchdog
 - [ ] I6. Optional: telemetry back from the robot (pitch, battery) over a notify characteristic, shown in the same view as the simulator
