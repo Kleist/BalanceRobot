@@ -114,6 +114,11 @@ const GYRO_ODR: GyroOdr = GyroOdr::Hz1600;
 const SAMPLE_PERIOD: Duration = Duration::from_micros(2000);
 /// `SAMPLE_PERIOD` in seconds, for integrating the gyro rate.
 const DT_S: f32 = 0.002;
+/// Consecutive IMU read errors before the safety cut-off trips and stops the motors:
+/// 5 samples = 10 ms at 500 Hz. Rides out a single stray I2C glitch without dropping a
+/// balancing robot, while preventing the motors from staying latched at their last duty
+/// if the bus hangs.
+const MAX_IMU_ERRORS: u8 = 5;
 /// Log one CSV line per this many samples: 10 = 50 lines/s, enough to follow a fall
 /// (τ ≈ 0.125 s) and a ~2.5 Hz wobble when comparing with the simulation (bring-up step
 /// C4). Each line takes the log task ~2 ms to format and send, so 50 lines/s keep it busy
@@ -950,6 +955,7 @@ async fn control_loop(parts: ControlParts) {
     // Iterations since `loop_start`; iteration n is due at `loop_start + n × SAMPLE_PERIOD`.
     let mut iteration: u64 = 0;
     let mut sample: u32 = 0;
+    let mut imu_errors: u8 = 0;
     loop {
         let tick = Instant::now();
         let due = loop_start + Duration::from_micros(iteration * SAMPLE_PERIOD.as_micros());
@@ -1006,6 +1012,7 @@ async fn control_loop(parts: ControlParts) {
         times.imu = times.imu.max(start.elapsed().as_micros());
         match imu_result {
             Ok(raw) => {
+                imu_errors = 0;
                 // The same code the simulator runs.
                 let out = controller.step(&raw, DT_S);
                 let (pitch, battery_v) = (out.filter_pitch_deg, latest_battery.0);
@@ -1048,7 +1055,25 @@ async fn control_loop(parts: ControlParts) {
                     );
                 }
             }
-            Err(e) => log(&mut times, LogMsg::ImuError(e)),
+            Err(e) => {
+                log(&mut times, LogMsg::ImuError(e));
+                imu_errors = imu_errors.saturating_add(1);
+                if imu_errors >= MAX_IMU_ERRORS {
+                    // Without IMU data the robot is blind: trip the fallen cut-off (NaN
+                    // pitch) so the motors stop now and stay off until the robot is held
+                    // upright and still again.
+                    let battery_v = latest_battery.0;
+                    if let Some(status) = safety.update(f32::NAN, f32::NAN, battery_v, DT_S) {
+                        log(&mut times, LogMsg::Safety(status, f32::NAN, battery_v));
+                    }
+                    if let Err(e) =
+                        apply_control(experiment, 0.0, battery_v, false, &mut left, &mut right)
+                    {
+                        log(&mut times, LogMsg::MotorError(e));
+                    }
+                    controller.reset_pid();
+                }
+            }
         }
 
         // Everything above has to fit into one SAMPLE_PERIOD. If it doesn't, the Ticker
