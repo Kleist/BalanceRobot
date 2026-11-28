@@ -87,11 +87,13 @@ pub(crate) fn start(spawner: Spawner, bt: BT<'static>) {
 }
 
 /// Logs one `# ble: ...` / `# remote: ...` line (the text starts with the prefix)
-/// through the log task. A line that doesn't fit is cut off.
-async fn log(args: core::fmt::Arguments<'_>) {
+/// through the log task. Never waits: if the queue is full (e.g. untethered on battery,
+/// with no USB host draining it), the line is dropped instead of stalling BLE packet
+/// handling and the link watchdog. A line that doesn't fit is cut off.
+fn log(args: core::fmt::Arguments<'_>) {
     let mut text = heapless::String::new();
     let _ = text.write_fmt(args);
-    LOG.send(LogMsg::Ble(text)).await;
+    let _ = LOG.try_send(LogMsg::Ble(text));
 }
 
 /// Microseconds since boot, the watchdog's clock.
@@ -119,14 +121,14 @@ async fn ble_link(connector: BleConnector<'static>) {
     let server = match Server::new_default(NAME) {
         Ok(server) => server,
         Err(e) => {
-            log(format_args!("ble: GATT server setup failed: {e}")).await;
+            log(format_args!("ble: GATT server setup failed: {e}"));
             return;
         }
     };
 
     let (result, ()) = join(runner.run(), serve(&mut peripheral, &server)).await;
     if let Err(e) = result {
-        log(format_args!("ble: host stopped: {e:?}")).await;
+        log(format_args!("ble: host stopped: {e:?}"));
     }
 }
 
@@ -157,7 +159,7 @@ async fn serve<C: Controller>(
     let (adv_len, scan_len) = match lens {
         Ok(lens) => lens,
         Err(e) => {
-            log(format_args!("ble: advertising data too long: {e:?}")).await;
+            log(format_args!("ble: advertising data too long: {e:?}"));
             return;
         }
     };
@@ -176,17 +178,17 @@ async fn serve<C: Controller>(
         {
             Ok(advertiser) => advertiser,
             Err(e) => {
-                log(format_args!("ble: advertising failed: {e:?}")).await;
+                log(format_args!("ble: advertising failed: {e:?}"));
                 Timer::after(Duration::from_secs(1)).await;
                 continue;
             }
         };
-        log(format_args!("ble: advertising as {NAME}")).await;
+        log(format_args!("ble: advertising as {NAME}"));
         // Advertising stops by itself when a device connects.
         let connection = match advertiser.accept().await {
             Ok(connection) => connection,
             Err(e) => {
-                log(format_args!("ble: accept failed: {e:?}")).await;
+                log(format_args!("ble: accept failed: {e:?}"));
                 continue;
             }
         };
@@ -195,12 +197,11 @@ async fn serve<C: Controller>(
         if let [a0, a1, a2, a3, a4, a5] = peer.raw() {
             log(format_args!(
                 "ble: connected to {a5:02X}:{a4:02X}:{a3:02X}:{a2:02X}:{a1:02X}:{a0:02X}"
-            ))
-            .await;
+            ));
         }
         match connection.with_attribute_server(&server.server) {
             Ok(gatt) => handle_connection(&gatt, server).await,
-            Err(e) => log(format_args!("ble: GATT setup failed: {e:?}")).await,
+            Err(e) => log(format_args!("ble: GATT setup failed: {e:?}")),
         }
     }
 }
@@ -220,7 +221,7 @@ async fn handle_connection(gatt: &GattConnection<'_, '_, DefaultPacketPool>, ser
         let event = select(gatt.next(), Timer::after(WATCHDOG_PERIOD)).await;
         if Instant::now() >= next_stats {
             next_stats += STATS_PERIOD;
-            log_stats(&mut stats, latest).await;
+            log_stats(&mut stats, latest);
         }
         match event {
             Either::First(GattConnectionEvent::Disconnected { reason }) => {
@@ -228,8 +229,7 @@ async fn handle_connection(gatt: &GattConnection<'_, '_, DefaultPacketPool>, ser
                 stats.on_disconnect();
                 log(format_args!(
                     "ble: disconnected ({reason:?}); remote: targets 0"
-                ))
-                .await;
+                ));
                 return;
             }
             Either::First(GattConnectionEvent::Gatt { event }) => {
@@ -256,8 +256,7 @@ async fn handle_connection(gatt: &GattConnection<'_, '_, DefaultPacketPool>, ser
                                     packet.seq,
                                     command.speed,
                                     command.turn
-                                ))
-                                .await;
+                                ));
                             }
                             latest = Some(packet);
                         }
@@ -265,8 +264,7 @@ async fn handle_connection(gatt: &GattConnection<'_, '_, DefaultPacketPool>, ser
                             let shown = &raw[..raw_len.min(raw.len())];
                             log(format_args!(
                                 "remote: rejected {shown:02x?} ({raw_len} bytes): {e:?}"
-                            ))
-                            .await;
+                            ));
                         }
                     }
                 }
@@ -274,14 +272,14 @@ async fn handle_connection(gatt: &GattConnection<'_, '_, DefaultPacketPool>, ser
                 // acknowledgement (a *command* gets none).
                 match event.accept() {
                     Ok(reply) => reply.send().await,
-                    Err(e) => log(format_args!("ble: GATT reply failed: {e:?}")).await,
+                    Err(e) => log(format_args!("ble: GATT reply failed: {e:?}")),
                 }
             }
             // Connection parameter and PHY updates and so on: nothing to do.
             Either::First(_) => {}
             Either::Second(()) => {
                 if watchdog.poll(now_us()) {
-                    log(format_args!("remote: link timeout, targets 0")).await;
+                    log(format_args!("remote: link timeout, targets 0"));
                     // After the timeout a new packet counts as a change again.
                     latest = None;
                 }
@@ -292,7 +290,7 @@ async fn handle_connection(gatt: &GattConnection<'_, '_, DefaultPacketPool>, ser
 
 /// Logs the packets since the last call (`stats`) and the latest command, e.g.
 /// `remote: 50 packets/s, lost 0, longest gap 21 ms; active 1 speed 0.42 turn -0.10`.
-async fn log_stats(stats: &mut LinkStats, latest: Option<Packet>) {
+fn log_stats(stats: &mut LinkStats, latest: Option<Packet>) {
     let summary = stats.take();
     let packet = latest.unwrap_or_default();
     let command = packet.command();
@@ -304,8 +302,7 @@ async fn log_stats(stats: &mut LinkStats, latest: Option<Packet>) {
         u8::from(packet.active),
         command.speed,
         command.turn
-    ))
-    .await;
+    ));
 }
 
 /// The first 8 bytes of a write (fewer if it is shorter; the rest stays 0), for the log.
