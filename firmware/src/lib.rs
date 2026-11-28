@@ -448,6 +448,9 @@ fn format_msg(line: &mut heapless::String<192>, msg: &LogMsg) -> core::fmt::Resu
                     motor_cmd,
                     speed_est,
                     pos_est,
+                    // Always 0 until the remote's speed is applied (group E,
+                    // "Drive it"); log it as a new last column then.
+                    target_speed: _,
                 },
             duty_pct: [duty_l, duty_r],
         } => writeln!(
