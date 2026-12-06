@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Balance robot</title>
+    <!-- trunk builds this crate to wasm and inserts the script tags that load it. -->
+    
+<script type="module">
+import init, * as bindings from '/BalanceRobot/pr-preview/pr-90/balance-web-8a493c127e73b317.js';
+
+const wasm = await init({ module_or_path: '/BalanceRobot/pr-preview/pr-90/balance-web-9f6c2e4e7e7ae866_bg.wasm' });
+
+
+window.wasmBindings = bindings;
+
+
+dispatchEvent(new CustomEvent("TrunkApplicationStarted", {detail: {wasm}}));
+
+</script>
+    <style>
+      :root { color-scheme: light dark; }
+      body { margin: 0; font-family: system-ui, sans-serif; background: #fff; color: #111; }
+      @media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } }
+      header { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 12px 16px; }
+      h1 { font-size: 1.2rem; margin: 0; }
+      button { font: inherit; padding: 8px 16px; border-radius: 8px; border: 1px solid currentColor; background: none; color: inherit; }
+      p { margin: 0 16px; opacity: 0.7; }
+      /* The Rust code sizes the canvas's pixel buffer to this on-screen size. */
+      /* touch-action: none keeps a drag on the canvas from scrolling or zooming the page. */
+      canvas { display: block; width: 100%; height: 60vh; touch-action: none; }
+      /* The drive button is held, not clicked: no text selection, callout or menu on a long press. */
+      #drive { display: block; width: calc(100% - 32px); height: 16vh; margin: 8px 16px; font-size: 1.3rem;
+               touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+      #drive.held { background: #3f7fd0; color: #fff; border-color: #3f7fd0; }
+    </style>
+  <link rel="modulepreload" href="/BalanceRobot/pr-preview/pr-90/balance-web-8a493c127e73b317.js" crossorigin="anonymous" integrity="sha384-nUvR44V0BZAwqv+JSuHTbYZ//+s0ELxUQiJIwxl9ajWYkGT/wG/7HKan/wkv+QYy"><link rel="preload" href="/BalanceRobot/pr-preview/pr-90/balance-web-9f6c2e4e7e7ae866_bg.wasm" crossorigin="anonymous" integrity="sha384-aLPgA8Q5wa38HoCITNT9muguGu0f5ddfZyKs7Wcg9J7oW8KI96oX1GUK3NygpjAM" as="fetch" type="application/wasm"></head>
+  <body>
+    <header>
+      <h1>Balance robot simulator</h1>
+      <button id="reset">Reset</button>
+    </header>
+    <p>Tap beside the robot to poke it, or drag sideways to shove it harder. Hold Drive and
+      tilt the phone (upright, screen facing you) to drive: away from you = forward.</p>
+    <canvas id="robot"></canvas>
+    <button id="drive">Hold to drive</button>
+    <script type="module">
+      // trunk loads the wasm, then fires this event and puts the Rust exports on
+      // window.wasmBindings. This script only forwards browser events to the Rust App:
+      // the simulation, the drawing and what a tap or drag means are all Rust.
+      addEventListener("TrunkApplicationStarted", () => {
+        const app = new window.wasmBindings.App("robot");
+        const canvas = document.getElementById("robot");
+        // Pointer events cover mouse, touch and pen alike. Capturing the pointer keeps the
+        // release coming to the canvas even if the finger ends up outside it.
+        canvas.addEventListener("pointerdown", (e) => {
+          canvas.setPointerCapture(e.pointerId);
+          app.pointer_down(e.offsetX);
+        });
+        canvas.addEventListener("pointerup", (e) => app.pointer_up(e.offsetX));
+        document.getElementById("reset").addEventListener("click", () => app.reset());
+
+        // The phone's accelerometer, gravity included: the same kind of reading as the
+        // micro:bit's. Rust maps it into the micro:bit's axes and runs its tilt code.
+        addEventListener("devicemotion", (e) => {
+          const a = e.accelerationIncludingGravity;
+          if (a) app.motion(a.x ?? NaN, a.y ?? NaN, a.z ?? NaN, e.timeStamp);
+        });
+        // iOS only sends motion events after the user allows it, asked from a tap.
+        let asked = false;
+        const askForMotion = () => {
+          if (asked || typeof DeviceMotionEvent?.requestPermission !== "function") return;
+          asked = true;
+          DeviceMotionEvent.requestPermission().catch(() => {});
+        };
+
+        // Drive is the phone's A+B: held = driving, the attitude at the press is the zero.
+        const drive = document.getElementById("drive");
+        const hold = (held) => {
+          drive.classList.toggle("held", held);
+          app.set_held(held);
+        };
+        drive.addEventListener("pointerdown", (e) => {
+          askForMotion();
+          drive.setPointerCapture(e.pointerId);
+          hold(true);
+        });
+        for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) {
+          drive.addEventListener(ev, () => hold(false));
+        }
+        drive.addEventListener("contextmenu", (e) => e.preventDefault());
+        // Switching apps or tabs never leaves it driving.
+        document.addEventListener("visibilitychange", () => hold(false));
+        const loop = (now) => {
+          app.frame(now);
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      });
+    </script>
+  </body>
+</html>
