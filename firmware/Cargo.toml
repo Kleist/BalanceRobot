@@ -47,7 +47,7 @@ embassy-executor = "0.10"
 # Async `Timer` and `Ticker`.
 embassy-time = "0.5"
 # `Channel`: the queue from the sample loop to the log task.
-embassy-sync = "0.8"
+embassy-sync = "0.9"
 # Fixed-capacity `String` (no allocator in no_std) to format a log line into.
 heapless = "0.9"
 # The async `Write` trait (`write_all`) that esp-hal's USB-Serial-JTAG driver implements.
